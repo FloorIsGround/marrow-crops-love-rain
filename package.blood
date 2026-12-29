@@ -1,0 +1,9 @@
+Package {
+    name: "crops_love_rain"
+    caps: []
+    deps: [
+        Dep { name: "marrow", caps: [] },
+        Dep { name: "content", caps: [] }
+    ]
+    unloaded: ["marrow.blood"]
+}

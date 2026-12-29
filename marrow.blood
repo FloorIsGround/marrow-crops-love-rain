@@ -1,0 +1,15 @@
+Mod {
+    id: "crops-love-rain"
+    name: "Crops Love Rain (Unofficial)"
+    version: "0.1.0"
+    side: .Server
+    sdk: "^0.3.25"
+    mc: ["26.4.1"]
+    license: "MIT"
+    authors: ["Marrow Crops Love Rain contributors"]
+    repo: "https://github.com/FloorIsGround/marrow-crops-love-rain"
+    caps: [.WorldRead, .WorldWrite, .Save]
+    hooks: [.WorldLoad, .ConfigReload, .BlockRandomTick, .Shutdown]
+    has_config_screen: true
+    deps: []
+}

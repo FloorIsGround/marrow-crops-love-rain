@@ -1,0 +1,163 @@
+namespace crops_love_rain
+
+priv struct Rain {
+    speeds: Speeds
+    plants: Map<u64, Plant>
+    rng: std.rand.Rng
+}
+
+priv fn register(mut plants: Map<u64, Plant>, id: str, plant: Plant) {
+    plants.insert(std.hash.xxh64(id, 0u64), plant)
+}
+
+// Registration and dispatch share this allowlist. No tags, namespace prefixes
+// or age properties can accidentally opt another mod's blocks into a boost.
+priv fn targets() -> Map<u64, Plant> {
+    let plants = Map.new<u64, Plant>()
+    register(mut plants, "minecraft:wheat", .Crop)
+    register(mut plants, "minecraft:carrots", .Crop)
+    register(mut plants, "minecraft:potatoes", .Crop)
+    register(mut plants, "minecraft:beetroots", .Beetroot)
+    register(mut plants, "minecraft:torchflower_crop", .Torchflower)
+    register(mut plants, "minecraft:bamboo_sapling", .BambooShoot)
+    register(mut plants, "minecraft:oak_sapling", .Sapling)
+    register(mut plants, "minecraft:spruce_sapling", .Sapling)
+    register(mut plants, "minecraft:birch_sapling", .Sapling)
+    register(mut plants, "minecraft:jungle_sapling", .Sapling)
+    register(mut plants, "minecraft:acacia_sapling", .Sapling)
+    register(mut plants, "minecraft:dark_oak_sapling", .Sapling)
+    register(mut plants, "minecraft:cherry_sapling", .Sapling)
+    register(mut plants, "minecraft:pale_oak_sapling", .Sapling)
+    // Established bamboo and sugar cane had vanilla outcomes in the 1.4.0 trials.
+    move plants
+}
+
+priv fn watch(rain: Rain) needs { marrow.Core, marrow.WorldWrite } {
+    let count: u64 = 0u64
+    for hash in rain.plants.keys_view() {
+        let .Some(plant) = rain.plants.lookup(hash) else { continue }
+        let active = speed_for(rain.speeds, plant) > 0u64
+        if !marrow.WorldWrite.random_tick_watch(hash, active) {
+            marrow.Core.log(.Warn, "Failed to update a rain growth watch")
+        } else if active {
+            count += 1u64
+        }
+    }
+    let speeds = rain.speeds
+    marrow.Core.log(.Info, "Watching ${count} blocks for rain growth (crops ${speeds.crops}, saplings ${speeds.saplings}, bamboo ${speeds.bamboo})")
+}
+
+/// Hooks are registered once per world. Keep an independent random stream
+/// so that two hits on the same plant in the same tick get separate rolls.
+pub fn on_world_load() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    let clock = match marrow.WorldRead.world_info(0i32) {
+        .Some(info) => info.game_time.to_u64(),
+        .None => 0u64,
+    }
+    let rain = Rain {
+        speeds: read_speeds()
+        plants: targets()
+        rng: std.rand.seeded(marrow.Core.rng_seed() ^ clock ^ 0xC0A1_1400_5EED_0001u64)
+    }
+    let .Some(lease) = marrow.state_init_domain<Rain>(marrow.STATE_DOMAIN_SERVER, move rain) else {
+        marrow.Core.log(.Warn, "Could not initialize rain growth")
+        return
+    }
+    defer marrow.state_release(move lease)
+    watch(lease.value)
+}
+
+/// Reconfigure the existing world without replaying earlier random rolls.
+pub fn on_config_reload() needs { marrow.Core, marrow.WorldWrite, marrow.Save } {
+    let lease = match marrow.state_try_claim_server<Rain>() {
+        .Ready { lease } => move lease,
+        _ => return,
+    }
+    defer marrow.state_release(move lease)
+    let before = lease.value.speeds
+    lease.value.speeds = read_speeds()
+    if (before.crops == 0u64) != (lease.value.speeds.crops == 0u64) {
+        watch(lease.value)
+    }
+}
+
+/// Marrow clears the per-world watch set at unload.
+pub fn on_shutdown() needs { marrow.Core } {
+    marrow.state_drop_server<Rain>()
+}
+
+priv fn advance_crop(ev: marrow.BlockRandomTickEvent, plant: Plant, mut rng: std.rand.Rng) -> bool
+    needs { marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(info) = marrow.WorldRead.block_plant_info(ev.state_id) else { return false }
+    if info.kind != marrow.PLANT_CROP || info.block_hash != ev.block_hash || info.is_mature {
+        return false
+    }
+    let .Some(age) = next_age(info.age, info.max_age) else { return false }
+    let next = if plant == .Torchflower && info.age == 1u16 {
+        marrow.WorldRead.block_state_id("minecraft:torchflower")
+    } else {
+        marrow.WorldRead.block_state_with(ev.state_id, "age", age)
+    }
+    let .Some(state) = next else { return false }
+    if state == 0u32 || state == ev.state_id { return false }
+    if skip_stage(mut rng, plant) { return true }
+    marrow.WorldWrite.set_block_flags(ev.dim, ev.x, ev.y, ev.z, state, marrow.SET_BLOCK_UPDATE_CLIENTS)
+}
+
+priv fn tree_area_loaded(ev: marrow.BlockRandomTickEvent) -> bool needs { marrow.WorldRead } {
+    let cx = ev.x >> 4i32
+    let cz = ev.z >> 4i32
+    for dx in -1i32..2i32 {
+        for dz in -1i32..2i32 {
+            if !marrow.WorldRead.is_loaded(ev.dim, cx + dx, cz + dz) { return false }
+        }
+    }
+    true
+}
+
+priv fn advance_sapling(ev: marrow.BlockRandomTickEvent) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(next) = marrow.WorldRead.block_state_with(ev.state_id, "stage", "1") else { return false }
+    if next != ev.state_id {
+        return marrow.WorldWrite.set_block_flags(ev.dim, ev.x, ev.y, ev.z, next, marrow.SET_BLOCK_UPDATE_CLIENTS)
+    }
+    // Let Minecraft select the tree, check space and handle multi-sapling trees.
+    if !tree_area_loaded(ev) { return false }
+    marrow.WorldWrite.apply_bonemeal_ex(ev.dim, ev.x, ev.y, ev.z, marrow.BONEMEAL_FORCE_SUCCESS)
+}
+
+priv fn advance_shoot(ev: marrow.BlockRandomTickEvent) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if ev.y == std.i32.MAX || marrow.WorldRead.get_block(ev.dim, ev.x, ev.y + 1i32, ev.z) != 0u32 {
+        return false
+    }
+    marrow.WorldWrite.apply_bonemeal_ex(ev.dim, ev.x, ev.y, ev.z, marrow.BONEMEAL_FORCE_SUCCESS)
+}
+
+/// Marrow calls this immediately before a watched vanilla block's random tick.
+/// Replace only the selected opportunity. Never schedule or call a random tick.
+pub fn on_block_random_tick(ev: marrow.BlockRandomTickEvent)
+    needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(world) = marrow.WorldRead.world_info(ev.dim) else { return }
+    if world.rain <= 0.0f32 { return }
+    let lease = match marrow.state_try_claim_server<Rain>() {
+        .Ready { lease } => move lease,
+        _ => return,
+    }
+    defer marrow.state_release(move lease)
+    let .Some(plant) = lease.value.plants.lookup(ev.block_hash) else { return }
+    let speed = speed_for(lease.value.speeds, plant)
+    if !opportunity(mut lease.value.rng, speed) { return }
+    if !marrow.WorldRead.is_loaded(ev.dim, ev.x >> 4i32, ev.z >> 4i32) { return }
+    if ev.state_id == 0u32 || marrow.WorldRead.get_block(ev.dim, ev.x, ev.y, ev.z) != ev.state_id { return }
+
+    // Exact isRainingAt includes the biome, local temperature and real sky obstruction.
+    let .Some(climate) = marrow.WorldRead.biome_climate_at(ev.dim, ev.x, ev.y, ev.z) else { return }
+    if climate.precipitation != marrow.PRECIP_RAIN || (climate.flags & marrow.CLIMATE_FLAG_IS_RAINING_AT) == 0u8 {
+        return
+    }
+    let handled = match plant {
+        .Sapling => advance_sapling(ev),
+        .BambooShoot => advance_shoot(ev),
+        _ => advance_crop(ev, plant, mut lease.value.rng),
+    }
+    if handled { marrow.Core.cancel_event() }
+}

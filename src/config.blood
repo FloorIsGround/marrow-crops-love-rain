@@ -1,0 +1,63 @@
+namespace crops_love_rain
+
+priv const MOD_ID: str = "crops-love-rain"
+priv const ENABLED: str = "general.useRainGrowthSpeed"
+priv const GENERAL: str = "general.rainGrowthSpeed"
+priv const INDIVIDUAL: str = "individual.useIndividualSpeeds"
+priv const BAMBOO: str = "individual.useGeneralSpeedBamboo"
+priv const BAMBOO_SPEED: str = "individual.bambooCustomSpeed"
+priv const CROPS: str = "individual.useGeneralSpeedCrops"
+priv const CROPS_SPEED: str = "individual.cropsCustomSpeed"
+priv const SAPLINGS: str = "individual.useGeneralSpeedSaplings"
+priv const SAPLINGS_SPEED: str = "individual.saplingCustomSpeed"
+priv const CANE: str = "individual.useGeneralSpeedSugarCane"
+priv const CANE_SPEED: str = "individual.sugarCaneCustomSpeed"
+
+priv fn setting(mut schema: content.CfgSchema, move field: content.CfgField, name: str, help: str) {
+    field.scope = .Server
+    field.label = name.clone()
+    field.comment = help.clone()
+    schema.add(move field)
+}
+
+/// Uses the loader's server settings and its standard config screen. The keys
+/// follow the two sections of a fresh Fabric 1.4.0 configuration.
+pub fn config_schema() -> content.CfgSchema {
+    let s = content.CfgSchema.for_mod(MOD_ID)
+    let speed: str = "Lower values are faster. A value of 1 gives a rain chance on every eligible tick."
+    let mode: str = "With individual speeds on, true selects this plant's custom speed in 1.4.0."
+    let cane: str = "Kept for compatibility. Sugar cane followed vanilla growth in 1.4.0 tests."
+    setting(mut s, content.CfgField.flag(ENABLED, true), "Rain Growth Boost", "Enable faster growth in exposed rain.")
+    setting(mut s, content.CfgField.int(GENERAL, 1i64, 2147483647i64, 3i64), "Rain Growth Speed", speed)
+    setting(mut s, content.CfgField.flag(INDIVIDUAL, false), "Use Individual Speeds", "Allow per-plant speeds.")
+    setting(mut s, content.CfgField.flag(BAMBOO, true), "Bamboo", mode)
+    setting(mut s, content.CfgField.int(BAMBOO_SPEED, 1i64, 2147483647i64, 10i64), "Bamboo Custom Speed", speed)
+    setting(mut s, content.CfgField.flag(CROPS, true), "Crops", mode)
+    setting(mut s, content.CfgField.int(CROPS_SPEED, 1i64, 2147483647i64, 10i64), "Crops Custom Speed", speed)
+    setting(mut s, content.CfgField.flag(SAPLINGS, true), "Saplings", mode)
+    setting(mut s, content.CfgField.int(SAPLINGS_SPEED, 1i64, 2147483647i64, 10i64), "Sapling Custom Speed", speed)
+    setting(mut s, content.CfgField.flag(CANE, true), "Sugar Cane", cane)
+    setting(mut s, content.CfgField.int(CANE_SPEED, 1i64, 2147483647i64, 10i64), "Sugar Cane Custom Speed", cane)
+    move s
+}
+
+priv fn custom(store: content.CfgStore, schema: content.CfgSchema, flag: str, key: str) -> u64 {
+    let enabled: bool = store.get_bool(schema, ENABLED) ?? true
+    let general: i64 = store.get_int(schema, GENERAL) ?? 3i64
+    let individual: bool = store.get_bool(schema, INDIVIDUAL) ?? false
+    let active: bool = store.get_bool(schema, flag) ?? true
+    let speed: i64 = store.get_int(schema, key) ?? 10i64
+    resolve_speed(enabled, general.to_u64(), individual, active, speed.to_u64())
+}
+
+/// Resolves all configuration once at load or reload, away from the tick path.
+pub fn read_speeds() -> Speeds needs { marrow.Save } {
+    let schema = config_schema()
+    let store = marrow.cfg_load(schema)
+    Speeds {
+        crops: custom(store, schema, CROPS, CROPS_SPEED)
+        saplings: custom(store, schema, SAPLINGS, SAPLINGS_SPEED)
+        bamboo: custom(store, schema, BAMBOO, BAMBOO_SPEED)
+        sugar_cane: custom(store, schema, CANE, CANE_SPEED)
+    }
+}

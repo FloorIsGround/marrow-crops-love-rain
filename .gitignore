@@ -1,0 +1,15 @@
+.blood/
+.marrow/
+build/
+target/
+*.clot
+*.marrow
+*.bmod
+*.log
+__pycache__/
+*.jar
+*.class
+*.zip
+run/
+generated_dispatch.blood
+marrow.lock

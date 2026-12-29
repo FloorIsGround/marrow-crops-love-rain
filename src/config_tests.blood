@@ -1,0 +1,66 @@
+namespace crops_love_rain
+
+test "a fresh server writes the eleven Fabric 1.4.0 values once" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let schema = config_schema()
+    assert schema.mod_id == "crops-love-rain" && schema.len() == 11u64
+    for i in 0u64..schema.len() {
+        assert schema.fields[i].scope == content.CfgScope.Server
+        assert !schema.fields[i].label.is_empty()
+    }
+    assert content.encode_cfg_schema(schema) is .Ok
+    provide { marrow.SimHost(s) } {
+        let defaults = read_speeds()
+        assert defaults == Speeds { crops: 3u64, saplings: 3u64, bamboo: 3u64, sugar_cane: 3u64 }
+        assert marrow.Save.cfg_get("general.useRainGrowthSpeed", "") == "true"
+        assert marrow.Save.cfg_get("general.rainGrowthSpeed", "") == "3"
+        assert marrow.Save.cfg_get("individual.useIndividualSpeeds", "") == "false"
+        assert marrow.Save.cfg_get("individual.useGeneralSpeedBamboo", "") == "true"
+        assert marrow.Save.cfg_get("individual.useGeneralSpeedCrops", "") == "true"
+        assert marrow.Save.cfg_get("individual.useGeneralSpeedSaplings", "") == "true"
+        assert marrow.Save.cfg_get("individual.useGeneralSpeedSugarCane", "") == "true"
+        assert marrow.Save.cfg_get("individual.bambooCustomSpeed", "") == "10"
+        assert marrow.Save.cfg_get("individual.cropsCustomSpeed", "") == "10"
+        assert marrow.Save.cfg_get("individual.saplingCustomSpeed", "") == "10"
+        assert marrow.Save.cfg_get("individual.sugarCaneCustomSpeed", "") == "10"
+        assert read_speeds() == defaults
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut state: marrow.SimState| {
+        assert state.config_flush_count == 1u32
+    })
+}
+
+test "individual selectors have the measured 1.4.0 polarity and remain independent" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    provide { marrow.SimHost(s) } {
+        marrow.Save.cfg_set(INDIVIDUAL, "true")
+        marrow.Save.cfg_set(CROPS_SPEED, "1")
+        marrow.Save.cfg_set(BAMBOO_SPEED, "2")
+        marrow.Save.cfg_set(SAPLINGS_SPEED, "4")
+        marrow.Save.cfg_set(CANE_SPEED, "5")
+        assert read_speeds() == Speeds { crops: 1u64, saplings: 4u64, bamboo: 2u64, sugar_cane: 5u64 }
+        marrow.Save.cfg_set(CROPS, "false")
+        marrow.Save.cfg_set(CANE, "false")
+        assert read_speeds() == Speeds { crops: 3u64, saplings: 4u64, bamboo: 2u64, sugar_cane: 3u64 }
+        marrow.Save.cfg_set(ENABLED, "false")
+        assert read_speeds() == Speeds { crops: 0u64, saplings: 0u64, bamboo: 0u64, sugar_cane: 0u64 }
+    }
+}
+
+test "invalid speeds are safe and a bad file value is preserved" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    provide { marrow.SimHost(s) } {
+        marrow.Save.cfg_set(GENERAL, "zero")
+        assert read_speeds().crops == 3u64
+        assert marrow.Save.cfg_get(GENERAL, "") == "zero"
+        marrow.Save.cfg_set(GENERAL, "-4")
+        assert read_speeds().crops == 1u64
+        marrow.Save.cfg_set(GENERAL, "0")
+        assert read_speeds().crops == 1u64
+        marrow.Save.cfg_set(GENERAL, "9999999999")
+        assert read_speeds().saplings == 2147483647u64
+    }
+}

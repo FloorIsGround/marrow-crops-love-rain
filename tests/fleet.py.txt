@@ -1,0 +1,348 @@
+"""Run Crops Love Rain against disposable Marrow Fleet worlds, outside the source tree."""
+import argparse
+import json
+import re
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+MOD = Path(__file__).resolve().parents[1]
+SCENARIO = MOD / "tests" / "rain.json.txt"
+FORBIDDEN = (
+    "/ERROR]", "Marrow/crops-love-rain WARN", "MOD_QUARANTINED", "CMD_EXEC_FAIL",
+    "Exception", "Unknown or incomplete command", "Incorrect argument",
+    "That position is not loaded", "too many blocks", "Failed to set block",
+    "Failed to parse", "<--[HERE]", "Expected whitespace", "Incorrect command",
+    "Unknown command", "No blocks were filled", "Unable to summon",
+)
+FULL = "general.rainGrowthSpeed = 1\n"
+DISABLED = "general.useRainGrowthSpeed = false\n"
+INDIVIDUAL = "individual.useIndividualSpeeds = true\n"
+HIGH = "gamerule random_tick_speed 4096"
+ZERO = "gamerule random_tick_speed 0"
+WET = (55, 137)
+DRY = (175, 250)
+
+
+@dataclass
+class Trial:
+    config: str
+    speeds: tuple
+    commands: list = field(default_factory=list)
+    markers: list = field(default_factory=list)
+    ranges: dict = field(default_factory=dict)
+
+    def setup(self, area, biomes):
+        # Only these disposable console fixtures hold tickets. The mod has none.
+        self.commands.extend([
+            ZERO, "weather rain 1000s", "tick sprint 180t", "time set 6000",
+            "scoreboard objectives add rain dummy", f"forceload add {area}",
+            f"fillbiome {biomes} minecraft:plains",
+            'execute if predicate {type:"minecraft:weather_check",raining:true} run say CLR_RAIN',
+        ])
+        crops, trees, shoots = self.speeds
+        self.markers.extend([
+            f"Watching {14 if crops else 0} blocks for rain growth "
+            f"(crops {crops}, saplings {trees}, bamboo {shoots})",
+            "The game is frozen", "Stepping 1 tick(s)", "Sprint completed", "CLR_RAIN",
+        ])
+
+    def count(self, name, x, z, state, bounds, y=220):
+        self.commands.extend([
+            f"execute store result score {name} rain run fill {x} {y} {z} "
+            f"{x + 15} {y} {z + 15} air replace minecraft:{state}",
+            f"scoreboard players get {name} rain",
+        ])
+        self.ranges[name] = bounds
+
+    def expected(self):
+        # Never accept a marker that only appeared in an echoed command.
+        return ["[Server] " + text if text.startswith("CLR_") else text for text in self.markers]
+
+    def verify(self, log):
+        for text in self.expected():
+            if text not in log:
+                raise ValueError(f"Missing server result: {text}")
+        for text in FORBIDDEN:
+            if text in log:
+                raise ValueError(f"Unexpected server diagnostic: {text}")
+        results = {}
+        for name, (low, high) in self.ranges.items():
+            values = re.findall(rf"\b{name} has (\d+) \[rain\]", log)
+            if len(values) != 1 or not low <= int(values[0]) <= high:
+                raise ValueError(f"{name} expected one count in [{low}, {high}], got {values}")
+            results[name] = int(values[0])
+        return results
+
+
+def comparison(name):
+    mode, speed = {
+        "baseline": (DISABLED, 0), "default": ("", 3), "custom": (INDIVIDUAL, 10),
+    }[name]
+    trial = Trial(mode, (speed,) * 3)
+    trial.setup("0 0 31 15", "0 216 0 31 223 15")
+    trial.commands.extend([
+        "fill 16 224 0 31 224 15 glass", "tick freeze",
+        "fill 0 219 0 31 219 15 farmland[moisture=7]",
+        "tick step 20", "time query gametime",
+        "execute if loaded 0 220 0 if loaded 31 220 15 run say CLR_READY", HIGH,
+    ])
+    trial.markers.append("CLR_READY")
+    for i in range(4):
+        trial.commands.extend(["fill 0 220 0 31 220 15 wheat[age=0]", "tick step 1", "time query gametime"])
+        trial.count(f"open{i}", 0, 0, "wheat[age=0]", (105, 204) if speed == 3 else (155, 250))
+        trial.count(f"roof{i}", 16, 0, "wheat[age=0]", DRY)
+    return trial
+
+
+def weather():
+    trial = Trial(FULL, (1, 1, 1))
+    trial.setup("0 0 47 31", "0 216 0 47 223 31")
+    trial.commands.extend([
+        "fillbiome 32 216 0 47 223 15 desert", "fillbiome 32 216 16 47 223 31 snowy_plains",
+        "fill 16 224 0 31 224 15 glass", "tick freeze",
+        "fill 0 219 0 47 219 31 farmland[moisture=7]", "fill 0 220 0 47 220 31 wheat[age=0]",
+        "fill 16 220 16 31 220 31 wheat[age=7]", "tick step 2",
+    ])
+    trial.count("stopped", 0, 0, "wheat[age=0]", (256, 256))
+    trial.commands.extend(["fill 0 220 0 15 220 15 wheat[age=0]", HIGH])
+    trial.count("frozen", 0, 0, "wheat[age=0]", (256, 256))
+    trial.commands.extend(["fill 0 220 0 15 220 15 wheat[age=0]", "tick step 1"])
+    for name, x, z, limits in (
+        ("open", 0, 0, WET), ("glass", 16, 0, DRY), ("desert", 32, 0, DRY),
+        ("snow", 32, 16, DRY), ("open2", 0, 16, WET),
+    ):
+        trial.count(name, x, z, "wheat[age=0]", limits)
+    trial.count("mature", 16, 16, "wheat[age=7]", (256, 256))
+    # Rain strength fades over time. The clear plot must be sampled after the fade.
+    trial.commands.extend([
+        ZERO, "tick unfreeze", "weather clear 1000s", "tick sprint 180t", "time query gametime",
+        'execute if predicate {type:"minecraft:weather_check",raining:false} run say CLR_CLEAR',
+        "marrow config reload", "fill 0 220 0 15 220 15 wheat[age=0]",
+        "fill 0 220 16 15 220 31 potatoes[age=0]", "gamerule random_tick_speed",
+        "tick freeze", HIGH, "tick step 1",
+    ])
+    trial.count("clear", 0, 0, "wheat[age=0]", DRY)
+    trial.count("potatoes", 0, 16, "potatoes[age=0]", DRY)
+    trial.commands.extend([
+        ZERO, "tick unfreeze", "forceload remove all", "tick sprint 200t", "time query gametime",
+        "execute unless loaded 0 220 0 run say CLR_UNLOADED", "forceload add 0 0",
+        "weather rain 1000s", "tick sprint 180t", "time query gametime",
+        "execute if loaded 0 220 0 run say CLR_RELOADED",
+        "fill 0 220 0 15 220 15 carrots[age=0]", "tick freeze", HIGH, "tick step 1",
+    ])
+    trial.count("reentered", 0, 0, "carrots[age=0]", WET)
+    trial.markers.extend([
+        "Reloaded 1 mod config file(s)", "CLR_UNLOADED", "CLR_RELOADED", "CLR_CLEAR",
+        "random_tick_speed is currently set to 0", "Set the weather to clear",
+    ])
+    return trial
+
+
+def plants(mixed):
+    # Legacy selector true picks the custom number. Only the shoot plot slows down.
+    config = FULL
+    if mixed:
+        config += (INDIVIDUAL + "individual.useGeneralSpeedCrops = false\n"
+                   "individual.useGeneralSpeedSaplings = false\n"
+                   "individual.useGeneralSpeedBamboo = true\nindividual.bambooCustomSpeed = 100\n")
+    trial = Trial(config, (1, 1, 100 if mixed else 1))
+    trial.setup("0 0 63 63", "0 216 0 47 223 47")
+    trial.commands.extend([
+        "tick freeze", "fill 0 219 0 47 219 31 farmland[moisture=7]",
+        "fill 0 219 32 47 219 47 dirt",
+    ])
+    plots = [
+        ("beets", 0, 0, "beetroots[age=0]", (90, 175)),
+        ("torch", 16, 0, "torchflower_crop[age=0]", (90, 175)),
+        ("last", 32, 0, "torchflower_crop[age=1]", (90, 175)),
+        ("potato", 0, 16, "potatoes[age=0]", WET),
+        ("carrot", 16, 16, "carrots[age=3]", WET),
+        ("stem", 32, 16, "pumpkin_stem[age=0]", DRY),
+        ("shoot", 0, 32, "bamboo_sapling", (146, 224) if mixed else WET),
+        ("oak", 16, 32, "oak_sapling[stage=0]", (42, 189)),
+    ]
+    for _, x, z, state, _ in plots:
+        trial.commands.append(f"fill {x} 220 {z} {x + 15} 220 {z + 15} {state}")
+    trial.commands.extend(["setblock 39 220 39 oak_sapling[stage=1]", HIGH, "tick step 1"])
+    for plot in plots:
+        trial.count(*plot)
+    trial.count("flowers", 32, 0, "torchflower", (81, 166))
+    trial.count("culms", 0, 32, "bamboo", (32, 110) if mixed else (119, 201), y=221)
+    trial.commands.extend(["tick step 12", "execute if block 39 220 39 oak_log run say CLR_TREE"])
+    trial.markers.append("CLR_TREE")
+    return trial
+
+
+SAPLINGS = ("oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "cherry", "pale_oak")
+
+
+def nursery():
+    trial = Trial(FULL, (1, 1, 1))
+    trial.setup("0 0 63 31", "0 312 0 63 319 31")
+    # Limit overhead space to isolate the first stage without roofing the seedlings.
+    trial.commands.extend(["time set 18000", "tick freeze", "fill 0 316 0 63 316 31 dirt"])
+    for i, species in enumerate(SAPLINGS):
+        x, z = i % 4 * 16, i // 4 * 16
+        trial.commands.append(f"fill {x} 317 {z} {x+15} 317 {z+15} {species}_sapling[stage=0]")
+    trial.commands.extend([HIGH, "tick step 1"])
+    for i, species in enumerate(SAPLINGS):
+        x, z = i % 4 * 16, i // 4 * 16
+        trial.count(species, x, z, f"{species}_sapling[stage=0]", WET, y=317)
+        trial.count(species + "_1", x, z, f"{species}_sapling[stage=1]", (119, 201), y=317)
+    return trial
+
+
+def columns():
+    trial = Trial(FULL, (1, 1, 1))
+    trial.setup("0 0 31 15", "0 216 0 31 223 15")
+    trial.commands.extend([
+        "tick freeze", "fill 0 218 0 31 219 15 dirt", "fill 16 220 0 31 220 15 bamboo",
+    ])
+    for z in range(0, 16, 2):
+        trial.commands.extend([
+            f"fill 0 219 {z+1} 15 219 {z+1} water", f"fill 0 220 {z} 15 220 {z} sugar_cane",
+        ])
+    trial.commands.extend([HIGH, "tick step 1"])
+    trial.count("grown_bamboo", 16, 0, "bamboo", (38, 109), y=221)
+    # Fifteen expected random hits per column vs sixteen needed for the next block.
+    trial.commands.extend(["tick step 14", "time query gametime"])
+    trial.count("grown_cane", 0, 0, "sugar_cane", (27, 90), y=221)
+    return trial
+
+
+def timing(disabled):
+    trial = Trial(DISABLED, (0,) * 3) if disabled else Trial("", (3,) * 3)
+    trial.setup("0 0 31 31", "0 216 0 31 223 31")
+    trial.markers.remove("Stepping 1 tick(s)")
+    trial.commands.extend(["tick freeze", "fill 0 219 0 31 219 31 farmland[moisture=7]",
+                           "gamerule random_tick_speed 64"])
+    for i in range(6):
+        trial.commands.extend([
+            "fill 0 220 0 31 220 31 wheat[age=0]", "time query gametime", "tick sprint 160t",
+            "time query gametime",
+            f"execute store result score left{i} rain run fill 0 220 0 31 220 31 air replace wheat[age=0]",
+            f"scoreboard players get left{i} rain",
+        ])
+        trial.ranges[f"left{i}"] = (525, 815) if disabled else (210, 460)
+    return trial
+
+
+def verify_timing(log):
+    # The first sprint settles the weather. The next two warm up the JVM.
+    times = [float(ms.replace(",", ".")) for ms in re.findall(
+        r"Sprint completed with .*? or (\d+[.,]\d+) ms per tick", log)]
+    clocks = [int(t) for t in re.findall(r"The game time is (\d+) tick", log)]
+    if len(times) != 7 or len(clocks) != 12:
+        raise ValueError(f"Missing timing or clock records: {times}, {clocks}")
+    for start, stop in zip(clocks[::2], clocks[1::2]):
+        if stop - start not in (160, 161):
+            raise ValueError(f"Interrupted sprint: {start}..{stop}")
+    print("Server ms per tick after warm-up", times[3:], flush=True)
+
+
+def verify_steps(log):
+    clocks = [int(t) for t in re.findall(r"The game time is (\d+) tick", log)]
+    if len(clocks) != 5 or any(b - a != 1 for a, b in zip(clocks, clocks[1:])):
+        raise ValueError(f"Expected four single steps after setup, got game times {clocks}")
+
+
+def check_comparison(name, scores):
+    open_total = sum(scores[f"open{i}"] for i in range(4))
+    roof_total = sum(scores[f"roof{i}"] for i in range(4))
+    difference = roof_total - open_total
+    if name == "baseline" and abs(difference) > 80:
+        raise ValueError("The disabled reference plots disagree")
+    if name == "default" and difference < 110:
+        raise ValueError("Default growth did not separate from sheltered growth")
+    if name == "custom" and not 10 <= difference <= 160:
+        raise ValueError("Per-plant speed 10 did not produce a modest boost")
+
+
+def run_server(name, args, common):
+    if name in ("timing", "timing-off"):
+        trial = timing(name == "timing-off")
+    elif name == "weather":
+        trial = weather()
+    elif name == "nursery":
+        trial = nursery()
+    elif name == "columns":
+        trial = columns()
+    elif name in ("plants", "mixed"):
+        trial = plants(name == "mixed")
+    else:
+        trial = comparison(name)
+    trial.commands.extend([ZERO, "tick unfreeze", "forceload remove all"])
+    # Give slow world generation time to drain its queued setup commands.
+    delay = "1.6" if name.startswith("timing") else "1.0"
+    if name in ("baseline", "default", "custom"):
+        delay = "2.0"
+    command = [*common, "--kind", "server", "--level-type", "default", "--level-seed", "404",
+               "--cmd-delay", delay, "--stop-timeout", "90"]
+    for cmd in trial.commands:
+        command.extend(["--server-cmd", cmd])
+    for marker in trial.expected():
+        command.extend(["--expect-log", marker])
+    for error in FORBIDDEN:
+        command.extend(["--forbid-log", error])
+    with tempfile.TemporaryDirectory() as tmp:
+        if trial.config:
+            cfg = Path(tmp) / "crops-love-rain.bcfg"
+            cfg.write_text(trial.config, encoding="utf-8")
+            command.extend(["--mod-config", str(cfg) + "=crops-love-rain.bcfg"])
+        subprocess.run(command, check=True)
+    logs = sorted((args.out / name).glob("*/*/*/console.log"))
+    if len(logs) != len(args.hosts.split(",")):
+        raise ValueError(f"Missing or extra console logs for {name}")
+    for path in logs:
+        log = path.read_text(encoding="utf-8", errors="replace")
+        scores = trial.verify(log)
+        if name.startswith("timing"):
+            verify_timing(log)
+        print(name, path.parents[1].name, json.dumps(scores, sort_keys=True), flush=True)
+        if name == "nursery":
+            for species in SAPLINGS:
+                if scores[species] + scores[species + "_1"] != 256:
+                    raise ValueError(f"Missing saplings for {species}")
+        if name in ("plants", "mixed"):
+            if scores["shoot"] + scores["culms"] != 256 or scores["last"] + scores["flowers"] != 256:
+                raise ValueError("Transformed plants must account for every starting block")
+        if name in ("baseline", "default", "custom"):
+            verify_steps(log)
+            check_comparison(name, scores)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hosts", required=True, help="Comma-separated Fleet host IDs")
+    parser.add_argument("--out", type=Path, required=True, help="Fresh output directory outside this checkout")
+    cases = ("weather", "plants", "mixed", "nursery", "columns", "baseline", "default", "custom",
+             "timing-off", "timing", "client", "fuzz")
+    parser.add_argument("cases", nargs="+", choices=cases)
+    args = parser.parse_args()
+    args.out = args.out.resolve()
+    if MOD == args.out or MOD in args.out.parents:
+        parser.error("Keep Fleet worlds and logs outside the mod")
+    for case in args.cases:
+        dest = args.out / case
+        dest.mkdir(parents=True, exist_ok=False)
+        common = ["marrow-fleet", "run", "--marrow-runtime", "0.3.25", "--hosts", args.hosts,
+                  "--mod", str(MOD), "--timeout", "300", "--max-concurrency", "1",
+                  "--schedule", "queue", "--out-dir", str(dest)]
+        if case == "client":
+            subprocess.run([*common, "--kind", "client", "--scenario", str(SCENARIO),
+                            "--expect-shot", "rain.png",
+                            "--expect-log", "Watching 14 blocks for rain growth (crops 3, saplings 3, bamboo 3)",
+                            "--expect-log", "Watching 0 blocks for rain growth",
+                            "--expect-log", "Watching 14 blocks for rain growth (crops 1, saplings 1, bamboo 1)",
+                            "--forbid-log", "Marrow/crops-love-rain WARN"], check=True)
+        elif case == "fuzz":
+            subprocess.run([*common, "--kind", "fuzz", "--fuzz-runs", "64", "--fuzz-steps", "64",
+                            "--fuzz-fault-rate", "0.1", "--seed", "404"], check=True)
+        else:
+            run_server(case, args, common)
+
+
+if __name__ == "__main__":
+    main()

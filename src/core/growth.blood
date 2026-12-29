@@ -1,0 +1,68 @@
+namespace crops_love_rain
+
+/// The five distinct outcomes needed for vanilla blocks affected by 1.4.0.
+@derive(Copy, Eq)
+pub enum Plant {
+    Crop
+    Beetroot
+    Torchflower
+    Sapling
+    BambooShoot
+}
+
+/// Resolved speed denominators. Zero means the rain boost is off.
+@derive(Copy, Eq)
+pub struct Speeds {
+    pub crops: u64
+    pub saplings: u64
+    pub bamboo: u64
+    pub sugar_cane: u64
+}
+
+/// The legacy useGeneralSpeed* flags select the custom number when true.
+/// This counterintuitive polarity was observed with both sets of numbers reversed.
+@budget(max_heap_allocs: 0)
+priv fn resolve_speed(enabled: bool, general: u64, individual: bool, flag: bool, custom: u64) -> u64 {
+    if !enabled { return 0u64 }
+    if individual && flag { custom } else { general }
+}
+
+/// Selects the denominator for an eligible random tick.
+@budget(max_heap_allocs: 0)
+pub fn speed_for(speeds: Speeds, plant: Plant) -> u64 {
+    match plant {
+        .Sapling => speeds.saplings,
+        .BambooShoot => speeds.bamboo,
+        .Crop | .Beetroot | .Torchflower => speeds.crops,
+    }
+}
+
+/// Picks a rain opportunity before paying for an exact local weather query.
+/// A missed roll always leaves the original vanilla tick alone.
+@budget(max_heap_allocs: 0)
+pub fn opportunity(mut rng: std.rand.Rng, speed: u64) -> bool {
+    speed != 0u64 && (speed == 1u64 || rng.below(speed) == 0u64)
+}
+
+/// Beetroot and torchflower skip about one in three ticks even at speed 1.
+/// On the rain branch this skip consumes the tick, just like the normal gate.
+@budget(max_heap_allocs: 0)
+pub fn skip_stage(mut rng: std.rand.Rng, plant: Plant) -> bool {
+    (plant == .Beetroot || plant == .Torchflower) && rng.below(3u64) == 0u64
+}
+
+/// The next canonical property for a crop, or none at maturity.
+@budget(max_heap_allocs: 0)
+pub fn next_age(age: u16, limit: u16) -> Option<str> {
+    if age >= limit { return .None }
+    match age {
+        0u16 => .Some("1"),
+        1u16 => .Some("2"),
+        2u16 => .Some("3"),
+        3u16 => .Some("4"),
+        4u16 => .Some("5"),
+        5u16 => .Some("6"),
+        6u16 => .Some("7"),
+        _ => .None,
+    }
+}

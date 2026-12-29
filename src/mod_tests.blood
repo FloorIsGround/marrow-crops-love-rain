@@ -1,0 +1,219 @@
+namespace crops_love_rain
+
+priv fn at_plot(id: str, state_id: u32) -> marrow.BlockRandomTickEvent {
+    marrow.BlockRandomTickEvent {
+        dim: 0i32, x: -1i32, y: 64i32, z: -17i32, state_id, block_hash: std.hash.xxh64(id, 0u64)
+    }
+}
+
+priv fn set_weather(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, rain: f32, kind: u8, flags: u8) {
+    marrow.sim_set_world_info(s, 0i32, marrow.WorldInfo {
+        min_y: -64i32, height: 384i32, rain, ..marrow.world_info_empty()
+    })
+    marrow.sim_set_biome_climate(s, 0i32, -1i32, 64i32, -17i32, marrow.BiomeClimate {
+        precipitation: kind, flags, ..marrow.biome_climate_empty()
+    })
+}
+
+priv fn farm(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    set_weather(s, 1.0f32, marrow.PRECIP_RAIN, marrow.CLIMATE_FLAG_IS_RAINING_AT)
+    marrow.sim_set_chunk_loaded(s, 0i32, -1i32, -2i32, true)
+    marrow.sim_register_block_state(s, 18u32, "minecraft:wheat[age=6]", false, 0u32, 0.0f32, [])
+    marrow.sim_register_block_state(s, 33u32, "minecraft:wheat[age=7]", false, 0u32, 0.0f32, [])
+    let facts = marrow.BlockPlantInfo {
+        kind: marrow.PLANT_CROP, is_mature: false, bonemealable: true, age: 6u16,
+        max_age: 7u16, replant_state_id: 1u32, block_hash: std.hash.xxh64("minecraft:wheat", 0u64),
+        block_item_hash: 0u64, clone_item_hash: 0u64
+    }
+    marrow.sim_set_block_plant_info(s, 18u32, .Some(facts))
+    marrow.sim_set_block_plant_info(s, 33u32, .Some(marrow.BlockPlantInfo { age: 7u16, is_mature: true, ..facts }))
+    provide { marrow.SimHost(s) } {
+        marrow.WorldWrite.set_block(0i32, -1i32, 64i32, -17i32, 18u32)
+        marrow.Save.cfg_set(GENERAL, "1")
+        on_world_load()
+    }
+}
+
+priv fn dispatch(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, ev: marrow.BlockRandomTickEvent) -> bool {
+    marrow.sim_raise_block_random_tick(s, ev)
+    provide { marrow.SimHost(s) } { on_block_random_tick(ev) }
+    marrow.sim_event_cancelled(s)
+}
+
+test "a hit advances one age then stops at maturity and ignores stale events" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    farm(s)
+    let wheat = at_plot("minecraft:wheat", 18u32)
+    assert dispatch(s, wheat)
+    provide { marrow.SimHost(s) } {
+        assert marrow.WorldRead.get_block(0i32, -1i32, 64i32, -17i32) == 33u32
+    }
+    assert !dispatch(s, wheat)
+    assert !dispatch(s, at_plot("minecraft:wheat", 33u32))
+    provide { marrow.SimHost(s) } { on_shutdown() }
+}
+
+test "world and exact local weather must agree and missing chunks stay unloaded" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    farm(s)
+    let wheat = at_plot("minecraft:wheat", 18u32)
+    set_weather(s, 0.0f32, marrow.PRECIP_RAIN, marrow.CLIMATE_FLAG_IS_RAINING_AT)
+    assert !dispatch(s, wheat)
+    set_weather(s, 1.0f32, marrow.PRECIP_RAIN, 0u8)
+    assert !dispatch(s, wheat)
+    set_weather(s, 1.0f32, marrow.PRECIP_NONE, 0u8)
+    assert !dispatch(s, wheat)
+    set_weather(s, 1.0f32, marrow.PRECIP_SNOW, marrow.CLIMATE_FLAG_IS_RAINING_AT)
+    assert !dispatch(s, wheat)
+    set_weather(s, 1.0f32, marrow.PRECIP_RAIN, marrow.CLIMATE_FLAG_IS_RAINING_AT)
+    marrow.sim_set_chunk_loaded(s, 0i32, -1i32, -2i32, false)
+    assert !dispatch(s, wheat)
+    provide { marrow.SimHost(s) } {
+        assert !marrow.WorldRead.is_loaded(0i32, -1i32, -2i32)
+        on_shutdown()
+    }
+}
+
+test "watch list is narrow and reload disables existing watches without changing vanilla rates" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    farm(s)
+    let wheat = at_plot("minecraft:wheat", 18u32)
+    assert marrow.sim_random_tick_is_watched(s, wheat.block_hash)
+    assert marrow.sim_random_tick_is_watched(s, std.hash.xxh64("minecraft:bamboo_sapling", 0u64))
+    assert marrow.sim_random_tick_is_watched(s, std.hash.xxh64("minecraft:oak_sapling", 0u64))
+    let others: [str; 10] = [
+        "minecraft:sugar_cane", "minecraft:bamboo", "minecraft:cactus", "minecraft:pitcher_crop",
+        "minecraft:pumpkin_stem", "minecraft:melon_stem", "minecraft:mangrove_propagule",
+        "minecraft:sweet_berry_bush", "minecraft:nether_wart", "other:wheat"
+    ]
+    for id in others {
+        let ev = at_plot(id, 18u32)
+        assert !marrow.sim_random_tick_is_watched(s, ev.block_hash)
+        assert !dispatch(s, ev)
+    }
+    provide { marrow.SimHost(s) } {
+        marrow.Save.cfg_set(ENABLED, "false")
+        on_config_reload()
+        on_config_reload()
+    }
+    assert !marrow.sim_random_tick_is_watched(s, wheat.block_hash)
+    assert !dispatch(s, wheat)
+    provide { marrow.SimHost(s) } {
+        marrow.Save.cfg_set(ENABLED, "true")
+        on_config_reload()
+    }
+    assert marrow.sim_random_tick_is_watched(s, wheat.block_hash)
+    assert marrow.sim_random_tick_rate(s, wheat.block_hash) == 1.0f32
+    assert dispatch(s, wheat)
+    provide { marrow.SimHost(s) } { on_shutdown() }
+}
+
+priv fn assert_single_growth(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+        assert st.crop_query.crop_ops.len() == 1u64
+        let call = st.crop_query.crop_ops[0u64]
+        assert call.x == -1i32 && call.y == 64i32 && call.z == -17i32
+        assert call.is_bonemeal && call.flags == marrow.BONEMEAL_FORCE_SUCCESS
+    })
+}
+
+test "saplings stage first and leave a tree attempt to vanilla at an unloaded edge" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    farm(s)
+    marrow.sim_register_block_state(s, 41u32, "minecraft:oak_sapling[stage=0]", false, 0u32, 0.0f32, [])
+    marrow.sim_register_block_state(s, 42u32, "minecraft:oak_sapling[stage=1]", false, 0u32, 0.0f32, [])
+    provide { marrow.SimHost(s) } {
+        marrow.WorldWrite.set_block(0i32, -1i32, 64i32, -17i32, 41u32)
+    }
+    assert dispatch(s, at_plot("minecraft:oak_sapling", 41u32))
+    provide { marrow.SimHost(s) } {
+        assert marrow.WorldRead.get_block(0i32, -1i32, 64i32, -17i32) == 42u32
+    }
+    let staged = at_plot("minecraft:oak_sapling", 42u32)
+    marrow.sim_set_chunks_loaded(s, 0i32, -2i32, -3i32, 0i32, -1i32, true)
+    marrow.sim_set_chunk_loaded(s, 0i32, 0i32, -1i32, false)
+    assert !dispatch(s, staged)
+    provide { marrow.SimHost(s) } { assert !marrow.WorldRead.is_loaded(0i32, 0i32, -1i32) }
+    marrow.sim_set_chunk_loaded(s, 0i32, 0i32, -1i32, true)
+    assert dispatch(s, staged)
+    assert_single_growth(s)
+    provide { marrow.SimHost(s) } { on_shutdown() }
+}
+
+test "a bamboo shoot requires space and cannot recursively tick the block" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    farm(s)
+    let shoot = at_plot("minecraft:bamboo_sapling", 47u32)
+    provide { marrow.SimHost(s) } {
+        marrow.WorldWrite.set_block(0i32, -1i32, 64i32, -17i32, 47u32)
+        marrow.WorldWrite.set_block(0i32, -1i32, 65i32, -17i32, 48u32)
+    }
+    assert !dispatch(s, shoot)
+    provide { marrow.SimHost(s) } {
+        marrow.WorldWrite.set_block(0i32, -1i32, 65i32, -17i32, 0u32)
+    }
+    assert dispatch(s, shoot)
+    assert_single_growth(s)
+    provide { marrow.SimHost(s) } { on_shutdown() }
+}
+
+test "missing plant facts, mismatched identities and unloaded mod state fall through" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    farm(s)
+    let wheat = at_plot("minecraft:wheat", 18u32)
+    assert !dispatch(s, at_plot("minecraft:carrots", 18u32))
+    marrow.sim_set_block_plant_info(s, 18u32, .None)
+    assert !dispatch(s, wheat)
+    provide { marrow.SimHost(s) } {
+        assert marrow.WorldRead.get_block(0i32, -1i32, 64i32, -17i32) == 18u32
+        on_shutdown()
+    }
+    assert !dispatch(s, wheat)
+}
+
+test "random event sequences agree with the single stage model" (seed: u64, mut t: std.Tape) {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    farm(s)
+    let rounds = 1u64 + (seed & 7u64)
+    for _ in 0u64..rounds {
+        let flags = t.pick(256u64)
+        let enabled = (flags & 1u64) == 0u64
+        let rainy = (flags & 2u64) == 0u64
+        let exposed = (flags & 4u64) == 0u64
+        let snowy = (flags & 8u64) != 0u64
+        let loaded = (flags & 16u64) == 0u64
+        let present = if (flags & 32u64) == 0u64 { 18u32 } else { 33u32 }
+        let observed = if (flags & 64u64) == 0u64 { 18u32 } else { 33u32 }
+        let id = if (flags & 128u64) == 0u64 { "minecraft:wheat" } else { "other:wheat" }
+        let rain = if rainy { 1.0f32 } else { 0.0f32 }
+        let kind = if snowy { marrow.PRECIP_SNOW } else { marrow.PRECIP_RAIN }
+        let local = if exposed { marrow.CLIMATE_FLAG_IS_RAINING_AT } else { 0u8 }
+        set_weather(s, rain, kind, local)
+        marrow.sim_set_chunk_loaded(s, 0i32, -1i32, -2i32, true)
+        provide { marrow.SimHost(s) } {
+            marrow.Save.cfg_set(ENABLED, if enabled { "true" } else { "false" })
+            on_config_reload()
+            marrow.WorldWrite.set_block(0i32, -1i32, 64i32, -17i32, present)
+        }
+        marrow.sim_set_chunk_loaded(s, 0i32, -1i32, -2i32, loaded)
+        // With every blocker absent, speed 1 must move age 6 to 7 exactly once.
+        let event = at_plot(id, observed)
+        assert dispatch(s, event) == (flags == 0u64)
+        assert !dispatch(s, event)
+        provide { marrow.SimHost(s) } {
+            assert marrow.WorldRead.is_loaded(0i32, -1i32, -2i32) == loaded
+            if loaded {
+                let expected = if flags == 0u64 { 33u32 } else { present }
+                assert marrow.WorldRead.get_block(0i32, -1i32, 64i32, -17i32) == expected
+            }
+        }
+    }
+    provide { marrow.SimHost(s) } { on_shutdown() }
+}
