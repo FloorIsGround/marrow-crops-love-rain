@@ -1,0 +1,17 @@
+{
+  "layers": [
+    {
+      "kind": "code",
+      "file": "crops-love-rain-0.1.1.marrow",
+      "blake3": "f0e291c4da12b216cbf4cc5a6349bd5e4ccf3a3af2380054e1e7538c037c2ec8",
+      "size": 10696,
+      "entries": 9,
+      "sha256": "4f0f658d07b3fd678bc9291754b48f48e1dc6486a8bf3cb8203cbb333eff501c"
+    }
+  ],
+  "gameplay_sha256": {
+    "harvest": "9806123014467b847f678326afa6ac12847771eb65f0123ba5b25ef632d543b5",
+    "downpour": "79dee9bfc79d52abc599044fd1d638c01cfd7cd823ae1e483b1de765900f1978",
+    "seedlings": "f6afc644b7e3269ae8919c858f56d6c1471ae5f2262b3e84b7ea676526c7625d"
+  }
+}

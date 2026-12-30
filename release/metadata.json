@@ -1,0 +1,44 @@
+{
+  "repository": "FloorIsGround/marrow-crops-love-rain",
+  "module": ".",
+  "name": "Crops Love Rain",
+  "id": "crops-love-rain",
+  "version": "0.1.1",
+  "side": "server",
+  "install": "Server or single-player host",
+  "sdk": "^0.3.25",
+  "caps": [
+    "WorldRead",
+    "WorldWrite",
+    "Save"
+  ],
+  "license": "MIT",
+  "definitions": {},
+  "upstream": "https://www.curseforge.com/minecraft/mc-mods/crops-love-rain/files/4632294",
+  "proof": "https://github.com/ThePoultryMan/Crops-Love-Rain/blob/1.4.0/LICENSE",
+  "upstream_license": "MIT",
+  "source_commit": "f016ac2bf19fa7af4ab70e854a4b900c4abbb63a",
+  "shots": [
+    {
+      "id": "harvest",
+      "title": "The exposed plot on the right ripens faster than wheat under the glass roof.",
+      "before": "seedlings"
+    },
+    {
+      "id": "downpour",
+      "title": "Rain reaches only the uncovered half of this farm."
+    },
+    {
+      "id": "seedlings",
+      "title": "Both plots start with 49 wheat plants at the same age."
+    }
+  ],
+  "client_checks": 142,
+  "reference": "Crops Love Rain 1.4.0",
+  "authors": "ThePoultryMan",
+  "summary": "Rain helps exposed crops, saplings and bamboo shoots grow. A roof blocks the extra growth.",
+  "use": "Plant wheat outside and let the rain reach it. At the default setting, one in three eligible plant ticks gets the rain effect.",
+  "limit": "Established bamboo and sugar cane keep their ordinary growth rates. The comparison uses accelerated random ticks and rainGrowthSpeed set to 1 so the difference is easy to see.",
+  "credit": "The MIT notice credits the original author. All plants use existing Minecraft visuals.",
+  "check": "With rain settled and six accelerated simulation steps, at least 39 exposed plants advanced and fewer than 39 covered plants did."
+}

@@ -13,6 +13,26 @@ At the default speed of **3**, an eligible plant gets a one-in-three chance at t
 
 Glass roofs, snow and dry biomes block the bonus. Regular growth still works there. After a weather command, the effect follows the game's gradual change in rain intensity. The mod leaves established bamboo, sugar cane, stems, pitcher crops, berries, mangrove propagules and other blocks alone. Even at speed 1, sugar cane in the 1.4.0 reference took the usual sixteen random ticks to grow its next block. See the [reference observations](https://github.com/FloorIsGround/marrow-crops-love-rain/blob/main/docs/compatibility.md) for the measurements.
 
+<!-- release-gallery -->
+![The exposed plot on the right ripens faster than wheat under the glass roof.](docs/media/harvest.png)
+
+[Download 0.1.1](https://github.com/FloorIsGround/marrow-crops-love-rain/releases/tag/v0.1.1) · Server or single-player host · [Release checks](release/README.md)
+
+<details>
+<summary>More gameplay screenshots</summary>
+
+![Rain reaches only the uncovered half of this farm.](docs/media/downpour.png)
+
+Rain reaches only the uncovered half of this farm.
+
+![Both plots start with 49 wheat plants at the same age.](docs/media/seedlings.png)
+
+Both plots start with 49 wheat plants at the same age.
+
+</details>
+
+<!-- /release-gallery -->
+
 ## Multiplayer
 
 Install the mod on the server for multiplayer. It can also stay in a client pack used for both single-player and multiplayer. Version 0.1.1 skips server watch registration and configuration changes on remote connections. Marrow 0.3.25 can send the world-load callback to clients that carry a server-only package.
