@@ -47,9 +47,18 @@ priv fn watch(rain: Rain) needs { marrow.Core, marrow.WorldWrite } {
     marrow.Core.log(.Info, "Watching ${count} blocks for rain growth (crops ${speeds.crops}, saplings ${speeds.saplings}, bamboo ${speeds.bamboo})")
 }
 
+// Marrow 0.3.25 can deliver WorldLoad on a remote client, even for a
+// server-only package. Only a local world can register random tick watches.
+// Keep the early startup path where the world identity is still unset.
+priv fn owns_world() -> bool needs { marrow.WorldRead } {
+    let source = marrow.WorldRead.world_identity().source
+    source == marrow.WORLD_SOURCE_LOCAL || source == marrow.WORLD_SOURCE_NONE
+}
+
 /// Hooks are registered once per world. Keep an independent random stream
 /// so that two hits on the same plant in the same tick get separate rolls.
 pub fn on_world_load() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    if !owns_world() { return }
     let clock = match marrow.WorldRead.world_info(0i32) {
         .Some(info) => info.game_time.to_u64(),
         .None => 0u64,
@@ -68,7 +77,8 @@ pub fn on_world_load() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite,
 }
 
 /// Reconfigure the existing world without replaying earlier random rolls.
-pub fn on_config_reload() needs { marrow.Core, marrow.WorldWrite, marrow.Save } {
+pub fn on_config_reload() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    if !owns_world() { return }
     let lease = match marrow.state_try_claim_server<Rain>() {
         .Ready { lease } => move lease,
         _ => return,

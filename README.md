@@ -13,6 +13,10 @@ At the default speed of **3**, an eligible plant gets a one-in-three chance at t
 
 Glass roofs, snow and dry biomes block the bonus. Regular growth still works there. After a weather command, the effect follows the game's gradual change in rain intensity. The mod leaves established bamboo, sugar cane, stems, pitcher crops, berries, mangrove propagules and other blocks alone. Even at speed 1, sugar cane in the 1.4.0 reference took the usual sixteen random ticks to grow its next block. See the [reference observations](https://github.com/FloorIsGround/marrow-crops-love-rain/blob/main/docs/compatibility.md) for the measurements.
 
+## Multiplayer
+
+Install the mod on the server for multiplayer. It can also stay in a client pack used for both single-player and multiplayer. Version 0.1.1 skips server watch registration and configuration changes on remote connections. Marrow 0.3.25 can send the world-load callback to clients that carry a server-only package.
+
 ## Build and install
 
 Use [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) with a supported native compiler and the matching Marrow executable, SDK and runtime library. From the repository root, build into a directory outside this checkout.
@@ -21,7 +25,7 @@ Use [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) with
 marrow check . --sandbox --strict-wiring --blood
 marrow test .
 marrow pack . -o ../rain-build
-marrow inspect ../rain-build/crops-love-rain-0.1.0.marrow --members
+marrow inspect ../rain-build/crops-love-rain-0.1.1.marrow --members
 ```
 
 For a standalone native build, run `marrow fuse . --compile --sandbox -o ../rain-build/rain.clot` from this checkout. To include the mod in a larger pack, put the source tree in its own subdirectory under that pack's mods directory and rebuild the pack. There are no other mod or asset dependencies.
@@ -30,7 +34,7 @@ If starting from the `.marrow` package, unpack it before using `marrow fuse`. Th
 
 ```sh
 mkdir -p ../rain-build/mods/crops-love-rain
-python3 -m zipfile -e ../rain-build/crops-love-rain-0.1.0.marrow ../rain-build/mods/crops-love-rain
+python3 -m zipfile -e ../rain-build/crops-love-rain-0.1.1.marrow ../rain-build/mods/crops-love-rain
 marrow fuse ../rain-build/mods --compile --sandbox --check-sides -o ../rain-build/rain.clot
 ```
 

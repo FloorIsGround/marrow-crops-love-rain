@@ -2,7 +2,19 @@
 
 The target was Minecraft 26.4.1 with Marrow 0.3.25 and Blood 0.0.26. See [reference behavior](compatibility.md) for the separate Minecraft 1.20.1 experiments.
 
-## Live worlds
+## Version 0.1.1 multiplayer regression
+
+A remote client carrying the mod received a world-load callback on Marrow 0.3.25. Attempting to register server random tick watches there caused a denied service call. World identity now distinguishes a remote connection from a local world. Dedicated servers can still report an unset identity during startup, so the startup path accepts that state.
+
+All 16 tests passed, including the new simulation of remote Marrow, vanilla, LAN and Realm connections followed by a local world. Strict wiring, sandbox, Blood checks, source packaging, native fusion and digest verification passed.
+
+A mixed-pack remote client connected to a Linux server, disconnected and rejoined. All 69 replay steps passed with zero traps, and the server registered its watches. A separate Windows integrated-world replay passed 341 steps. Both Linux and Windows also passed a two-process dedicated server test. The two dedicated tests used a speed denominator of 1 and two 16×16 wheat plots. With the rain settled and random tick speed set to 4,096, one stepped tick advanced 170 exposed plants on each host. Under glass, 24 advanced on Linux and 40 on Windows. Exact plot counts can vary between runs.
+
+## Version 0.1.0 baseline
+
+The following checks describe the original gameplay validation.
+
+### Live worlds
 
 Disposable dedicated servers ran on two Linux hosts and one Windows host. The dedicated server tests used level seed 404, standard world generation and the real weather, biome, block and random tick systems. The harness temporarily holds fixture chunks in simulation so these headless tests can run without a player. The mod itself never requests tickets.
 
@@ -67,7 +79,7 @@ On one Windows host the test compared the master switch off with the default set
 
 These are whole-server timings on a shared machine, including vanilla work, the extra growth and block updates. They cannot isolate the cost of the event handler or predict the impact on an individual world. An earlier Linux run was excluded from this timing comparison because in one warm-up the clock read arrived after only 53 ticks.
 
-## Modeled behavior and tool checks
+### Modeled behavior and tool checks
 
 - All 15 Blood tests passed, covering the pure rules, configuration and Marrow SimHost integration. All 15 also passed separate optimized native runs with allocation guards, AddressSanitizer (ASan) and the undefined behavior sanitizer (UBSan).
 - A Blood VM fuzz run exercised 4,096 speed and skip cases. A separate native property test drove 2,048 seeded event sequences through SimHost. Both seeded tests also passed 2,048 cases each under ASan. The event test generated combinations of rain, snow, cover, maturity, stale event data, chunk presence, config changes and unrelated namespaces.
@@ -75,7 +87,7 @@ These are whole-server timings on a shared machine, including vanilla work, the 
 - Fleet's generic fuzzer completed 64 runs of 64 steps per host with seed 404 and fault rate 0.10. It reported zero traps and violations. It also reported zero custom block targets. The targeted tests and real worlds cover the random tick handler.
 - Blood check and lint, Marrow name resolution, strict wiring, sandbox checks, tests, pack, native fuse and artifact inspection passed. The ten package members matched their source files. The archive SHA-256 was `e7a092d96e912a81bcec9cc7b06ccfad2bea4d9e621d296e38951f7608760bed`. Fusing an unpacked package and fusing the source separately produced byte-identical Linux builds. The mod contributes no assets.
 
-## Reproduce
+### Reproduce
 
 Use a Marrow 0.3.25 installation with its SDK and runtime library selected, Blood 0.0.26 and a compatible native compiler. Run the [build commands](../README.md#build-and-install), then the commands below from the repository root. Store build outputs and logs outside the source tree.
 
