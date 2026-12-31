@@ -16,7 +16,7 @@ Glass roofs, snow and dry biomes block the bonus. Regular growth still works the
 <!-- release-gallery -->
 ![The exposed plot on the right ripens faster than wheat under the glass roof.](docs/media/harvest.png)
 
-[Download 0.1.1](https://github.com/FloorIsGround/marrow-crops-love-rain/releases/tag/v0.1.1) · Server or single-player host · [Release checks](release/README.md)
+[Download 0.1.2](https://github.com/FloorIsGround/marrow-crops-love-rain/releases/tag/v0.1.2) · Server or single-player host · [Release checks](release/README.md)
 
 <details>
 <summary>More gameplay screenshots</summary>
