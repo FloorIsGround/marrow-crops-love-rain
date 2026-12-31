@@ -242,3 +242,59 @@ test "joining a remote world skips server watches and a later local load registe
         assert marrow.sim_random_tick_is_watched(s, target)
     }
 }
+
+test "modded crops and saplings in minecraft and c tags grow in rain while vanilla exclusions stay skipped" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let tomato = std.hash.xxh64("farmersdelight:tomatoes", 0u64)
+    let custom_age = std.hash.xxh64("farmpack:tea_bush", 0u64)
+    let maple = std.hash.xxh64("biomes:maple_sapling", 0u64)
+    let melon_stem = std.hash.xxh64("minecraft:melon_stem", 0u64)
+    let propagule = std.hash.xxh64("minecraft:mangrove_propagule", 0u64)
+
+    marrow.sim_add_named_tag(s, marrow.TAG_KIND_BLOCK, "minecraft:crops", [tomato, melon_stem])
+    marrow.sim_add_named_tag(s, marrow.TAG_KIND_BLOCK, "c:crops", [custom_age])
+    marrow.sim_add_named_tag(s, marrow.TAG_KIND_BLOCK, "minecraft:saplings", [propagule])
+    marrow.sim_add_named_tag(s, marrow.TAG_KIND_BLOCK, "c:saplings", [maple])
+
+    // Modded BLK_CROP with max_age > 7
+    marrow.sim_register_block_state(s, 200u32, "farmersdelight:tomatoes[age=7]", false, 0u32, 0.0f32, [])
+    marrow.sim_register_block_state(s, 201u32, "farmersdelight:tomatoes[age=8]", false, 0u32, 0.0f32, [])
+    marrow.sim_set_block_plant_info(s, 200u32, .Some(marrow.BlockPlantInfo {
+        kind: marrow.PLANT_CROP, is_mature: false, bonemealable: true, age: 7u16,
+        max_age: 10u16, replant_state_id: 200u32, block_hash: tomato,
+        block_item_hash: 0u64, clone_item_hash: 0u64
+    }))
+
+    // Modded custom block in #c:crops using only an integer "age" property (no BlockPlantInfo)
+    marrow.sim_register_block_state(s, 210u32, "farmpack:tea_bush[age=2]", false, 0u32, 0.0f32, [])
+    marrow.sim_register_block_state(s, 211u32, "farmpack:tea_bush[age=3]", false, 0u32, 0.0f32, [])
+
+    // Modded sapling in #c:saplings
+    marrow.sim_register_block_state(s, 220u32, "biomes:maple_sapling[stage=0]", false, 0u32, 0.0f32, [])
+    marrow.sim_register_block_state(s, 221u32, "biomes:maple_sapling[stage=1]", false, 0u32, 0.0f32, [])
+
+    farm(s)
+    assert marrow.sim_random_tick_is_watched(s, tomato)
+    assert marrow.sim_random_tick_is_watched(s, custom_age)
+    assert marrow.sim_random_tick_is_watched(s, maple)
+    assert !marrow.sim_random_tick_is_watched(s, melon_stem)
+    assert !marrow.sim_random_tick_is_watched(s, propagule)
+
+    provide { marrow.SimHost(s) } { marrow.WorldWrite.set_block(0i32, -1i32, 64i32, -17i32, 200u32) }
+    assert dispatch(s, at_plot("farmersdelight:tomatoes", 200u32))
+    provide { marrow.SimHost(s) } {
+        assert marrow.WorldRead.get_block(0i32, -1i32, 64i32, -17i32) == 201u32
+        marrow.WorldWrite.set_block(0i32, -1i32, 64i32, -17i32, 210u32)
+    }
+    assert dispatch(s, at_plot("farmpack:tea_bush", 210u32))
+    provide { marrow.SimHost(s) } {
+        assert marrow.WorldRead.get_block(0i32, -1i32, 64i32, -17i32) == 211u32
+        marrow.WorldWrite.set_block(0i32, -1i32, 64i32, -17i32, 220u32)
+    }
+    assert dispatch(s, at_plot("biomes:maple_sapling", 220u32))
+    provide { marrow.SimHost(s) } {
+        assert marrow.WorldRead.get_block(0i32, -1i32, 64i32, -17i32) == 221u32
+        on_shutdown()
+    }
+}

@@ -23,15 +23,23 @@ test "separate crop, tree and shoot rolls" {
     assert speed_for(speeds, .BambooShoot) == 4u64
 }
 
-test "stage bounds cannot wrap" {
+test "stage bounds cannot wrap and support modded max ages above 7" {
     assert next_age(0u16, 7u16) == .Some("1")
     assert next_age(2u16, 3u16) == .Some("3")
     assert next_age(6u16, 7u16) == .Some("7")
     assert next_age(7u16, 7u16) is .None
     assert next_age(3u16, 3u16) is .None
     assert next_age(1u16, 0u16) is .None
-    assert next_age(7u16, 255u16) is .None
+    assert next_age(7u16, 15u16) == .Some("8")
+    assert next_age(14u16, 15u16) == .Some("15")
+    assert next_age(15u16, 15u16) is .None
+    assert next_age(16u16, 20u16) == .Some("17")
     assert next_age(65535u16, 65535u16) is .None
+    assert parse_age_bytes("0") == .Some(0u16)
+    assert parse_age_bytes("12") == .Some(12u16)
+    assert parse_age_bytes("") is .None
+    assert parse_age_bytes("7a") is .None
+    assert parse_age_bytes("70000") is .None
 }
 
 test "disabled, certain and bounded rain draws" (seed: u64, mut t: std.Tape) {

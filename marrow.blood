@@ -1,7 +1,7 @@
 Mod {
     id: "crops-love-rain"
     name: "Crops Love Rain (Unofficial)"
-    version: "0.1.1"
+    version: "0.1.2"
     side: .Server
     sdk: "^0.3.25"
     mc: ["26.4.1"]
@@ -11,5 +11,6 @@ Mod {
     caps: [.WorldRead, .WorldWrite, .Save]
     hooks: [.WorldLoad, .ConfigReload, .BlockRandomTick, .Shutdown]
     has_config_screen: true
+    include_c_tags: true
     deps: []
 }
